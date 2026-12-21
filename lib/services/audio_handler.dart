@@ -207,6 +207,17 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
             : 0;
     _player.positionStream.listen((value) async {
       if (_player.duration != null && _player.duration?.inSeconds != 0) {
+        // 40 seconds before the end, get the next song ready (its audio link
+        // and first bytes) so it starts without a pause.
+        final remaining = _player.duration! - value;
+        if (remaining <= const Duration(seconds: 40) &&
+            remaining > Duration.zero) {
+          final songKey = '${mediaItem.value?.id}:$currentIndex';
+          if (_preloadedFor != songKey) {
+            _preloadedFor = songKey;
+            _preloadNextSong();
+          }
+        }
         if (value.inMilliseconds >=
             (_player.duration!.inMilliseconds - playerDurationOffset)) {
           // The position stream fires several times at the end of a song.
@@ -223,6 +234,9 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
 
   /// Song for which the end-of-song advance already ran (see above).
   String? _nextTriggeredFor;
+
+  /// Song during which the next song was already preloaded.
+  String? _preloadedFor;
 
   /// Index of the song that will play after the current one, without
   /// changing shuffle state. null if there is none.
@@ -250,12 +264,37 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
       final index = _peekNextSongIndex();
       if (index == null || index == currentIndex) return;
       final next = queue.value[index];
+      // Resolving the link is the slow part (a second or more); after this
+      // the next song's link comes from the cache instantly.
       final info = await checkNGetUrl(next.id);
       if (!info.playable || info.audio == null) return;
       printINFO("Preloading next song ${next.id}");
-      await StreamProxy.instance.prefetch(info.audio!.url);
+      final url = info.audio!.url;
+      if (StreamProxy.shouldProxy(url)) {
+        await StreamProxy.instance.prefetch(url);
+      } else if (url.startsWith('http')) {
+        await _warmUp(url);
+      }
     } catch (e) {
       printERROR("Preloading next song failed: $e");
+    }
+  }
+
+  /// Fetches the first ~256KB of [url] so the connection to that media server
+  /// is open and YouTube has the file ready when the player asks for it.
+  Future<void> _warmUp(String url) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-262143');
+      req.headers.set(HttpHeaders.userAgentHeader, StreamProvider.visionosUserAgent);
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      await res.drain().timeout(const Duration(seconds: 20));
+    } catch (e) {
+      printERROR("Warm-up of next song failed: $e");
+    } finally {
+      client.close(force: true);
     }
   }
 
@@ -556,8 +595,6 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
             );
           }
         } else {
-          // Give the current song a head start, then get the next one ready.
-          Future.delayed(const Duration(seconds: 5), _preloadNextSong);
           await _player.play();
         }
         break;

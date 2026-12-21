@@ -44,11 +44,18 @@ class StreamProxy {
 
   /// Only YouTube media servers get proxied; everything else (local files,
   /// other hosts) is returned untouched.
+  ///
+  /// Only links made for the ANDROID client go through the proxy (YouTube
+  /// throttles those unless fetched in ranges). Links from VISIONOS and the
+  /// other clients are played directly by the player, which keeps its own
+  /// continuous buffer; chunking them through the proxy made playback stop
+  /// after the first chunk.
   static bool shouldProxy(String url) {
     final uri = Uri.tryParse(url);
     return uri != null &&
         (uri.scheme == 'http' || uri.scheme == 'https') &&
-        uri.host.endsWith('googlevideo.com');
+        uri.host.endsWith('googlevideo.com') &&
+        uri.queryParameters['c'] == 'ANDROID';
   }
 
   /// Returns a localhost URL that plays [upstreamUrl] through the proxy.

@@ -95,9 +95,10 @@ void main() {
   });
 
   test('only googlevideo hosts are proxied', () {
-    expect(StreamProxy.shouldProxy('https://rr1---sn-abc.googlevideo.com/x'),
+    expect(StreamProxy.shouldProxy('https://rr1---sn-abc.googlevideo.com/x?c=ANDROID'),
         isTrue);
     expect(StreamProxy.shouldProxy('C:/music/song.opus'), isFalse);
+    expect(StreamProxy.shouldProxy('https://rr1---sn-abc.googlevideo.com/x?c=VISIONOS'), isFalse);
     expect(StreamProxy.shouldProxy('https://example.com/a.mp3'), isFalse);
   });
 }
