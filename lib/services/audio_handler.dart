@@ -209,10 +209,54 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
       if (_player.duration != null && _player.duration?.inSeconds != 0) {
         if (value.inMilliseconds >=
             (_player.duration!.inMilliseconds - playerDurationOffset)) {
+          // The position stream fires several times at the end of a song.
+          // Only advance once per song, or several skips race each other
+          // (skipping songs, or leaving the player stuck on loading).
+          final songKey = '${mediaItem.value?.id}:$currentIndex';
+          if (_nextTriggeredFor == songKey) return;
+          _nextTriggeredFor = songKey;
           await _triggerNext();
         }
       }
     });
+  }
+
+  /// Song for which the end-of-song advance already ran (see above).
+  String? _nextTriggeredFor;
+
+  /// Index of the song that will play after the current one, without
+  /// changing shuffle state. null if there is none.
+  int? _peekNextSongIndex() {
+    final q = queue.value;
+    if (q.isEmpty || currentIndex == null) return null;
+    if (shuffleModeEnabled) {
+      if (shuffledQueue.isEmpty ||
+          currentShuffleIndex + 1 >= shuffledQueue.length) {
+        return null;
+      }
+      final i = q.indexWhere(
+          (item) => item.id == shuffledQueue[currentShuffleIndex + 1]);
+      return i == -1 ? null : i;
+    }
+    if (q.length > currentIndex + 1) return currentIndex + 1;
+    if (queueLoopModeEnabled && q.length > 1) return 0;
+    return null;
+  }
+
+  /// Gets the next song's audio link and its first bytes ready while the
+  /// current song plays, so the switch to it is near-instant.
+  Future<void> _preloadNextSong() async {
+    try {
+      final index = _peekNextSongIndex();
+      if (index == null || index == currentIndex) return;
+      final next = queue.value[index];
+      final info = await checkNGetUrl(next.id);
+      if (!info.playable || info.audio == null) return;
+      printINFO("Preloading next song ${next.id}");
+      await StreamProxy.instance.prefetch(info.audio!.url);
+    } catch (e) {
+      printERROR("Preloading next song failed: $e");
+    }
   }
 
   Future<void> _triggerNext() async {
@@ -512,6 +556,8 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
             );
           }
         } else {
+          // Give the current song a head start, then get the next one ready.
+          Future.delayed(const Duration(seconds: 5), _preloadNextSong);
           await _player.play();
         }
         break;
