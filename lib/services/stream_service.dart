@@ -10,21 +10,53 @@ class StreamProvider {
   StreamProvider(
       {required this.playable, this.audioFormats, this.statusMSG = ""});
 
+  /// YouTube clients to try, in order. YouTube keeps blocking some of them
+  /// (403 on the audio link), so we try each until one gives a usable link.
+  /// These need no signature solving, which can't run on a phone.
+  static final List<YoutubeApiClient> _clients = [
+    YoutubeApiClient.androidVr,
+    YoutubeApiClient.ios,
+    YoutubeApiClient.androidMusic,
+    YoutubeApiClient.mweb,
+    YoutubeApiClient.androidSdkless,
+  ];
+
+  /// Index of the client that worked last time; tried first next time.
+  static int _lastGoodClient = 0;
+
+  static Future<StreamManifest> _getManifestTryingClients(
+      YoutubeExplode yt, String videoId) async {
+    final errors = <String>[];
+    for (var n = 0; n < _clients.length; n++) {
+      final i = (_lastGoodClient + n) % _clients.length;
+      final client = _clients[i];
+      final name = client.payload['context']['client']['clientName'];
+      try {
+        final res = await yt.videos.streamsClient.getManifest(videoId,
+            ytClients: [client], requireWatchPage: false);
+        if (res.audioOnly.isEmpty) {
+          errors.add('$name: no audio');
+          continue;
+        }
+        _lastGoodClient = i;
+        printINFO("Stream for $videoId from client $name");
+        return res;
+      } on SocketException {
+        rethrow;
+      } catch (e) {
+        printERROR("Client $name failed for $videoId: $e");
+        errors.add('$name: ${e.toString().split('\n').first}');
+      }
+    }
+    throw YoutubeExplodeException(
+        'All YouTube clients failed:\n${errors.join('\n')}');
+  }
+
   static Future<StreamProvider> fetch(String videoId) async {
     final yt = YoutubeExplode();
 
     try {
-      StreamManifest res;
-      try {
-        // Fast path: skip the extra watch-page request (quicker song start).
-        res = await yt.videos.streamsClient
-            .getManifest(videoId, requireWatchPage: false);
-      } on SocketException {
-        rethrow;
-      } catch (_) {
-        // Fallback: full path (watch page + all default clients).
-        res = await yt.videos.streamsClient.getManifest(videoId);
-      }
+      final res = await _getManifestTryingClients(yt, videoId);
       final audio = res.audioOnly;
       return StreamProvider(
           playable: true,
