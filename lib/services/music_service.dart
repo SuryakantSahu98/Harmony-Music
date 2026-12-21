@@ -126,7 +126,9 @@ class MusicServices extends getx.GetxService {
       }
     } on DioException catch (e) {
       printINFO("Error $e");
-      throw NetworkError();
+      throw NetworkError(
+          "${e.response?.statusCode ?? ''} ${e.type.name} ${e.message ?? ''}"
+              .trim());
     }
   }
 
@@ -958,5 +960,12 @@ class MusicServices extends getx.GetxService {
 }
 
 class NetworkError extends Error {
+  NetworkError([this.detail]);
   final message = "Network Error !";
+
+  /// The underlying error (status code / Dio message), for on-screen debugging.
+  final String? detail;
+
+  @override
+  String toString() => detail == null ? message : "$message ($detail)";
 }

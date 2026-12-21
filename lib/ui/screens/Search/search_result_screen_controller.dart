@@ -16,6 +16,8 @@ class SearchResultScreenController extends GetxController
   final separatedResultContent = <String, dynamic>{}.obs;
   final musicServices = Get.find<MusicServices>();
   final queryString = ''.obs;
+  /// Why the last search failed, shown under "no match" to help debugging.
+  final errorText = ''.obs;
   final railItems = <String>[].obs;
   final railitemHeight = Get.size.height.obs;
   final additionalParamNext = {};
@@ -105,12 +107,14 @@ class SearchResultScreenController extends GetxController
     final args = Get.arguments;
     if (args != null) {
       queryString.value = args;
+      errorText.value = '';
       try {
         resultContent.value = await musicServices.search(args);
       } catch (e) {
         // Previously an exception here left the loading indicator spinning
         // forever. Fall through with empty results so the UI shows "no match".
         printERROR("Search failed: $e");
+        errorText.value = e.toString();
         resultContent.value = {};
       }
       final allKeys = resultContent.keys.where((element) => ([

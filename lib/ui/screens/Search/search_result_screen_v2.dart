@@ -74,6 +74,16 @@ class SearchResultScreenBN extends StatelessWidget {
                             ),
                             Text(
                                 "'${searchResScrController.queryString.value}'"),
+                            if (searchResScrController.errorText.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: Text(
+                                    searchResScrController.errorText.value,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall),
+                              ),
                           ],
                         ),
                       );
