@@ -30,7 +30,9 @@ class HomeScreen extends StatelessWidget {
 
     return Scaffold(
         floatingActionButton: Obx(
-          () => ((homeScreenController.tabIndex.value == 0 &&
+          // Search button on Home and Songs tabs (mobile); "+" on Playlists.
+          () => (((homeScreenController.tabIndex.value == 0 ||
+                              homeScreenController.tabIndex.value == 1) &&
                           !GetPlatform.isDesktop) ||
                       homeScreenController.tabIndex.value == 2) &&
                   settingsScreenController.isBottomNavBarEnabled.isFalse

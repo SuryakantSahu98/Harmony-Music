@@ -80,10 +80,7 @@ dependencies:
   url_launcher: ^6.2.1
   widget_marquee: ^0.0.8
   window_manager: ^0.4.2
-  youtube_explode_dart:
-    git:
-      url: https://github.com/anandnet/youtube_explode_dart.git
-      ref: 1d9ec9baa806705b1d859260eeb389ec28c6b024
+  youtube_explode_dart: ^3.1.0
 dev_dependencies:
 
   # The "flutter_lints" package below contains a set of recommended lints to
@@ -132,3 +129,7 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/custom-fonts/#from-packages
+
+dependency_overrides:
+  # youtube_explode_dart 3.x needs path ^1.9.1; Flutter 3.24 pins 1.9.0.
+  path: ^1.9.1
