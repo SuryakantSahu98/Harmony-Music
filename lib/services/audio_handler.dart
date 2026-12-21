@@ -223,11 +223,18 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
           // The position stream fires several times at the end of a song.
           // Only advance once per song, or several skips race each other
           // (skipping songs, or leaving the player stuck on loading).
-          final songKey = '${mediaItem.value?.id}:$currentIndex';
-          if (_nextTriggeredFor == songKey) return;
-          _nextTriggeredFor = songKey;
-          await _triggerNext();
+          await _advanceOnce();
         }
+      }
+    });
+
+    // With skip silence on (or when the stream's length is slightly off) the
+    // position can stop short of the duration, so the check above never
+    // fires and playback just ends. The player's "completed" state is the
+    // reliable end-of-song signal.
+    _player.processingStateStream.listen((state) async {
+      if (state == ProcessingState.completed && !isSongLoading) {
+        await _advanceOnce();
       }
     });
   }
@@ -298,9 +305,19 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
     }
   }
 
+  /// Moves to the next song, at most once per playing song.
+  Future<void> _advanceOnce() async {
+    final songKey = '${mediaItem.value?.id}:$currentIndex';
+    if (_nextTriggeredFor == songKey) return;
+    _nextTriggeredFor = songKey;
+    await _triggerNext();
+  }
+
   Future<void> _triggerNext() async {
     if (loopModeEnabled) {
       await _player.seek(Duration.zero);
+      _nextTriggeredFor = null; // allow the next loop round
+      _preloadedFor = null;
       if (!_player.playing) {
         _player.play();
       }
@@ -541,6 +558,7 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
         break;
 
       case 'playByIndex':
+        _nextTriggeredFor = null;
         final songIndex = extras!['index'];
         currentIndex = songIndex;
         final isNewUrlReq = extras['newUrl'] ?? false;
@@ -632,6 +650,7 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
         break;
 
       case 'setSourceNPlay':
+        _nextTriggeredFor = null;
         final currMed = (extras!['mediaItem'] as MediaItem);
         final futureStreamInfo = checkNGetUrl(currMed.id);
         isSongLoading = true;
