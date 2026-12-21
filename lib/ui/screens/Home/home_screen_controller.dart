@@ -151,11 +151,17 @@ class HomeScreenController extends GetxController {
       }
 
       if (quickPicks.value.songList.isEmpty) {
-        final index = homeContentListMap
-            .indexWhere((element) => element['title'] == "Quick picks");
-        final con = homeContentListMap.removeAt(index);
-        quickPicks.value = QuickPicks(List<MediaItem>.from(con["contents"]),
-            title: "Quick picks");
+        // YouTube Music no longer always sends a "Quick picks" shelf. Fall back
+        // to the first shelf made of songs, instead of crashing on index -1
+        // (which left the home screen on its loading skeleton forever).
+        final index = pickQuickPicksIndex(homeContentListMap);
+        if (index != -1) {
+          final con = homeContentListMap.removeAt(index);
+          quickPicks.value = QuickPicks(
+              List<MediaItem>.from(
+                  (con["contents"] as List).whereType<MediaItem>()),
+              title: con["title"] ?? "Quick picks");
+        }
       }
 
       middleContent.value = _setContentList(middleContentTemp);
@@ -171,6 +177,11 @@ class HomeScreenController extends GetxController {
     } on NetworkError catch (r, e) {
       printERROR("Home Content not loaded due to ${r.message}");
       await Future.delayed(const Duration(seconds: 1));
+      networkError.value = !silent;
+    } catch (e) {
+      // Any other failure (usually YouTube changing its reply) must not leave
+      // the skeleton spinning forever: show the retry screen instead.
+      printERROR("Home Content not loaded: $e");
       networkError.value = !silent;
     }
   }
@@ -373,4 +384,18 @@ class HomeScreenController extends GetxController {
     disposeDetachedScrollControllers(disposeAll: true);
     super.dispose();
   }
+}
+
+/// Index of the home shelf to show as "Quick picks": the shelf with that title
+/// if YouTube sends one, else the first shelf whose items are songs. -1 if none.
+int pickQuickPicksIndex(List homeContent) {
+  final named =
+      homeContent.indexWhere((element) => element['title'] == "Quick picks");
+  if (named != -1) return named;
+  return homeContent.indexWhere((element) {
+    final contents = element['contents'];
+    return contents is List &&
+        contents.isNotEmpty &&
+        contents.first is MediaItem;
+  });
 }
