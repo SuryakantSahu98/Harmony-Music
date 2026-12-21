@@ -24,7 +24,7 @@ jobs:
       - run: flutter pub get
 
       - name: Search parser tests
-        run: flutter test test/search_test.dart
+        run: flutter test test/search_test.dart test/watch_tabs_test.dart
 
       - name: Build APK (arm64 only, smaller and faster)
         run: flutter build apk --release --target-platform android-arm64

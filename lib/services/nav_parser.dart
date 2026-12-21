@@ -458,13 +458,25 @@ Map<String, dynamic> parseWatchTrack(Map<String, dynamic> data) {
 }
 
 String? getTabBrowseId(Map<String, dynamic> watchNextRenderer, int tabId) {
-  if (!watchNextRenderer['tabs'][tabId]['tabRenderer']
-      .containsKey('unselectable')) {
-    return watchNextRenderer['tabs'][tabId]['tabRenderer']['endpoint']
-        ['browseEndpoint']['browseId'];
-  } else {
-    return null;
+  // Tab 1 = Lyrics, tab 2 = Related. YouTube Music inserted a "Comments" tab
+  // (Dec 2026), which moved Related to index 3 and crashed radio and queues.
+  // Find the tab by its page type instead of by position.
+  const pageTypes = {
+    1: 'MUSIC_PAGE_TYPE_TRACK_LYRICS',
+    2: 'MUSIC_PAGE_TYPE_TRACK_RELATED',
+  };
+  final tabs = watchNextRenderer['tabs'];
+  if (tabs is! List) return null;
+  for (final tab in tabs) {
+    final renderer = tab is Map ? tab['tabRenderer'] : null;
+    if (renderer is! Map || renderer.containsKey('unselectable')) continue;
+    final browse = renderer['endpoint']?['browseEndpoint'];
+    if (browse is! Map) continue;
+    final pageType = browse['browseEndpointContextSupportedConfigs']
+        ?['browseEndpointContextMusicConfig']?['pageType'];
+    if (pageType == pageTypes[tabId]) return browse['browseId'];
   }
+  return null;
 }
 
 ///Parse playlist songs, Also used in Album Song parsing
