@@ -1,3 +1,4 @@
+import 'stream_service.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -17,10 +18,8 @@ class StreamProxy {
   StreamProxy._();
   static final StreamProxy instance = StreamProxy._();
 
-  /// Browser user agent (the same one youtube_explode_dart uses for downloads).
-  static const userAgent =
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/96.0.4664.18 Safari/537.36';
+  /// Same user agent as the VISIONOS client that produced the stream URLs.
+  static const userAgent = StreamProvider.visionosUserAgent;
 
   /// Size of each upstream range request.
   static const chunkSize = 10 * 1024 * 1024;

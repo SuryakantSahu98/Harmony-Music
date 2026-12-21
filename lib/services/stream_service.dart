@@ -10,10 +10,34 @@ class StreamProvider {
   StreamProvider(
       {required this.playable, this.audioFormats, this.statusMSG = ""});
 
+  /// Apple Vision Pro YouTube client. Since Aug 2026 YouTube gates the other
+  /// clients' audio links behind a proof-of-origin token (403); this one still
+  /// needs neither that token nor signature solving. Values mirror yt-dlp's
+  /// `visionos` client (also used by the bozmund Harmony fork). If playback
+  /// starts failing again, re-check these against yt-dlp first.
+  static const visionosUserAgent =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 '
+      '(KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+  static const visionos = YoutubeApiClient({
+    'context': {
+      'client': {
+        'clientName': 'VISIONOS',
+        'clientVersion': '1.02',
+        'deviceMake': 'Apple',
+        'deviceModel': 'RealityDevice17,1',
+        'userAgent': visionosUserAgent,
+        'osName': 'visionOS',
+        'osVersion': '26.5.23O471',
+        'hl': 'en',
+      }
+    },
+  }, 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
+
   /// YouTube clients to try, in order. YouTube keeps blocking some of them
   /// (403 on the audio link), so we try each until one gives a usable link.
   /// These need no signature solving, which can't run on a phone.
   static final List<YoutubeApiClient> _clients = [
+    visionos,
     YoutubeApiClient.androidVr,
     YoutubeApiClient.ios,
     YoutubeApiClient.androidMusic,
