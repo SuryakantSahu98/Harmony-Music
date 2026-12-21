@@ -17,7 +17,6 @@ import 'package:rxdart/rxdart.dart';
 import '/models/album.dart';
 import '../models/playlist.dart';
 import '/services/equalizer.dart';
-import 'constant.dart';
 import 'stream_proxy.dart';
 import '/services/stream_service.dart';
 import '/models/hm_streaming_data.dart';
@@ -861,8 +860,9 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
 
       if (streamInfo == null) {
         final token = RootIsolateToken.instance;
-        final streamInfoJson =
-            await Isolate.run(() => getStreamInfo(songId, token));
+        final visitorData = currentVisitorId();
+        final streamInfoJson = await Isolate.run(
+            () => getStreamInfo(songId, token, visitorData));
         streamInfo = HMStreamingData.fromJson(streamInfoJson);
         if (streamInfo.playable) songsUrlCacheBox.put(songId, streamInfoJson);
       }

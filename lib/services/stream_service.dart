@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:hive/hive.dart';
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
 
 import '../utils/helper.dart';
@@ -48,12 +50,42 @@ class StreamProvider {
   /// Index of the client that worked last time; tried first next time.
   static int _lastGoodClient = 0;
 
+  /// Copy of [client] that identifies itself with [visitorData]. Without a
+  /// visitor id YouTube answers "Sign in to confirm you're not a bot" (which
+  /// youtube_explode reports as "unplayable") for almost every client.
+  static YoutubeApiClient _withVisitor(
+      YoutubeApiClient client, String? visitorData) {
+    if (visitorData == null || visitorData.isEmpty) return client;
+    final payload = jsonDecode(jsonEncode(client.payload));
+    payload['context']['client']['visitorData'] = visitorData;
+    return YoutubeApiClient(payload, client.apiUrl,
+        headers: {...client.headers, 'X-Goog-Visitor-Id': visitorData});
+  }
+
+  /// Fresh visitor id from the YouTube home page, used when the caller has none.
+  static Future<String?> _fetchVisitorData() async {
+    try {
+      final client = HttpClient()..userAgent = visionosUserAgent;
+      final req = await client.getUrl(Uri.parse('https://www.youtube.com/'));
+      req.headers.set(HttpHeaders.cookieHeader, 'CONSENT=YES+1');
+      final res = await req.close();
+      final html = await res.transform(utf8.decoder).join();
+      client.close();
+      return RegExp(r'"VISITOR_DATA":"([^"]+)"').firstMatch(html)?.group(1);
+    } catch (e) {
+      printERROR("Could not get visitor id: $e");
+      return null;
+    }
+  }
+
   static Future<StreamManifest> _getManifestTryingClients(
-      YoutubeExplode yt, String videoId) async {
+      YoutubeExplode yt, String videoId, String? visitorData) async {
+    visitorData ??= await _fetchVisitorData();
+    printINFO("Visitor id for streams: ${visitorData == null ? "none" : "${visitorData.length} chars"}");
     final errors = <String>[];
     for (var n = 0; n < _clients.length; n++) {
       final i = (_lastGoodClient + n) % _clients.length;
-      final client = _clients[i];
+      final client = _withVisitor(_clients[i], visitorData);
       final name = client.payload['context']['client']['clientName'];
       try {
         final res = await yt.videos.streamsClient.getManifest(videoId,
@@ -68,19 +100,20 @@ class StreamProvider {
       } on SocketException {
         rethrow;
       } catch (e) {
-        printERROR("Client $name failed for $videoId: $e");
-        errors.add('$name: ${e.toString().split('\n').first}');
+        printERROR("Client $name failed for $videoId: ${e.toString().replaceAll("\n", " ")}");
+        errors.add('$name: ${e.toString().replaceAll('\n', ' ')}');
       }
     }
     throw YoutubeExplodeException(
         'All YouTube clients failed:\n${errors.join('\n')}');
   }
 
-  static Future<StreamProvider> fetch(String videoId) async {
-    final yt = YoutubeExplode();
+  static Future<StreamProvider> fetch(String videoId,
+      {String? visitorData}) async {
+    final yt = YoutubeExplode(httpClient: _NoConsentCookieClient());
 
     try {
-      final res = await _getManifestTryingClients(yt, videoId);
+      final res = await _getManifestTryingClients(yt, videoId, visitorData);
       final audio = res.audioOnly;
       return StreamProvider(
           playable: true,
@@ -200,3 +233,25 @@ class Audio {
 }
 
 enum Codec { mp4a, opus }
+
+/// Visitor id that MusicServices saved in Hive (main isolate only).
+String? currentVisitorId() {
+  try {
+    final v = Hive.box('AppPrefs').get('visitorId');
+    return v is Map ? v['id']?.toString() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// youtube_explode sends a `CONSENT=YES+cb` cookie on every request. Together
+/// with a visitor id that cookie makes YouTube answer "Sign in to confirm
+/// you're not a bot" (checked live, Dec 2026), so leave it out.
+class _NoConsentCookieClient extends YoutubeHttpClient {
+  static final Map<String, String> _headers = Map.of(
+      YoutubeHttpClient.defaultHeaders)
+    ..remove('cookie');
+
+  @override
+  Map<String, String> get headers => _headers;
+}

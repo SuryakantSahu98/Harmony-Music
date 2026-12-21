@@ -156,7 +156,8 @@ class Downloader extends GetxService {
     final settingsScreenController = Get.find<SettingsScreenController>();
     final downloadingFormat = settingsScreenController.downloadingFormat.string;
 
-    final playerResponse = await StreamProvider.fetch(song.id);
+    final playerResponse = await StreamProvider.fetch(song.id,
+        visitorData: currentVisitorId());
     // if (!playerResponse.playable) {
     //   printINFO("Network error! Check your network connection.");
     //   ScaffoldMessenger.of(Get.context!).showSnackBar(snackbar(
