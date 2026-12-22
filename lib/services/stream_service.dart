@@ -107,8 +107,93 @@ class StreamProvider {
         'All YouTube clients failed:\n${errors.join('\n')}');
   }
 
+  /// Asks YouTube for the song's audio links as the Vision Pro app, directly
+  /// (without youtube_explode). youtube_explode checks the *first* stream it
+  /// gets, which for VISIONOS is a video stream that YouTube sometimes answers
+  /// with 403, failing a song whose audio would play fine. Here only the
+  /// audio link is checked. Returns null if this path did not work.
+  static Future<StreamProvider?> _fetchVisionosDirect(
+      String videoId, String? visitorData) async {
+    final client = HttpClient()
+      ..userAgent = visionosUserAgent
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final clientCtx = Map<String, dynamic>.from(
+          visionos.payload['context']['client'] as Map);
+      if (visitorData != null) clientCtx['visitorData'] = visitorData;
+      final req = await client.postUrl(Uri.parse(
+          'https://www.youtube.com/youtubei/v1/player?prettyPrint=false'));
+      req.headers
+        ..contentType = ContentType.json
+        ..set('Origin', 'https://www.youtube.com');
+      if (visitorData != null) req.headers.set('X-Goog-Visitor-Id', visitorData);
+      req.write(jsonEncode({
+        'context': {'client': clientCtx},
+        'videoId': videoId,
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      }));
+      final res = await req.close().timeout(const Duration(seconds: 15));
+      final body = await res.transform(utf8.decoder).join();
+      final data = jsonDecode(body);
+      final status = data['playabilityStatus']?['status'];
+      if (status != 'OK') {
+        printERROR("VISIONOS direct: $status "
+            "${data['playabilityStatus']?['reason'] ?? ''}");
+        return null;
+      }
+      final formats = (data['streamingData']?['adaptiveFormats'] as List?) ?? [];
+      final durationMs = int.tryParse(
+              '${data['streamingData']?['approxDurationMs'] ?? ''}') ??
+          0;
+      final audio = <Audio>[];
+      for (final f in formats) {
+        final mime = '${f['mimeType']}';
+        if (!mime.startsWith('audio/') || f['url'] == null) continue;
+        audio.add(Audio(
+            itag: f['itag'],
+            audioCodec: mime.contains('mp4a') ? Codec.mp4a : Codec.opus,
+            bitrate: f['bitrate'] ?? 0,
+            duration: int.tryParse('${f['approxDurationMs'] ?? ''}') ??
+                durationMs,
+            loudnessDb: (f['loudnessDb'] as num?)?.toDouble() ?? 0.0,
+            url: f['url'],
+            size: int.tryParse('${f['contentLength'] ?? ''}') ?? 0));
+      }
+      if (audio.isEmpty) return null;
+      // Keep the original order rule (ascending itag) used by the getters.
+      audio.sort((a, b) => a.itag.compareTo(b.itag));
+
+      // Make sure YouTube really serves the audio before handing it over.
+      final check = await client.getUrl(Uri.parse(audio.last.url));
+      check.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+      final checkRes = await check.close().timeout(const Duration(seconds: 10));
+      await checkRes.drain();
+      if (checkRes.statusCode >= 400) {
+        printERROR("VISIONOS direct: audio link answered ${checkRes.statusCode}");
+        return null;
+      }
+      return StreamProvider(playable: true, statusMSG: "OK", audioFormats: audio);
+    } catch (e) {
+      printERROR("VISIONOS direct failed: $e");
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   static Future<StreamProvider> fetch(String videoId,
       {String? visitorData}) async {
+    // Main path: Vision Pro client, audio links only, up to 2 tries.
+    visitorData ??= await _fetchVisitorData();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final direct = await _fetchVisionosDirect(videoId, visitorData);
+      if (direct != null) return direct;
+      // YouTube's bot check is hit-and-miss; a fresh visitor id usually passes.
+      visitorData = await _fetchVisitorData() ?? visitorData;
+    }
+
+    // Fallback: youtube_explode with every client.
     final yt = YoutubeExplode(httpClient: _NoConsentCookieClient());
 
     try {
