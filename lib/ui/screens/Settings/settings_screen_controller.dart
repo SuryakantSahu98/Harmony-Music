@@ -25,6 +25,7 @@ class SettingsScreenController extends GetxController {
   final setBox = Hive.box("AppPrefs");
   final themeModetype = ThemeType.dynamic.obs;
   final skipSilenceEnabled = false.obs;
+  final crossfadeSeconds = 0.obs;
   final loudnessNormalizationEnabled = false.obs;
   final noOfHomeScreenContent = 3.obs;
   final streamingQuality = AudioQuality.High.obs;
@@ -93,6 +94,7 @@ class SettingsScreenController extends GetxController {
     themeModetype.value = ThemeType.values[setBox.get('themeModeType') ?? 0];
     skipSilenceEnabled.value =
         isDesktop ? false : setBox.get("skipSilenceEnabled");
+    crossfadeSeconds.value = setBox.get("crossfadeSeconds") ?? 0;
     loudnessNormalizationEnabled.value = isDesktop
         ? false
         : (setBox.get("loudnessNormalizationEnabled") ?? false);
@@ -260,6 +262,12 @@ class SettingsScreenController extends GetxController {
     Get.find<PlayerController>().toggleSkipSilence(val);
     setBox.put('skipSilenceEnabled', val);
     skipSilenceEnabled.value = val;
+  }
+
+  /// Seconds the next song fades in over the end of the current one (0 = off).
+  void setCrossfadeSeconds(int val) {
+    setBox.put('crossfadeSeconds', val);
+    crossfadeSeconds.value = val;
   }
 
   void toggleLoudnessNormalization(bool val) {

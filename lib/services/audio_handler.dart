@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -202,12 +203,161 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
             : 0;
     _player.positionStream.listen((value) async {
       if (_player.duration != null && _player.duration?.inSeconds != 0) {
+        _checkPreloadAndCrossfade(_player.duration! - value);
         if (value.inMilliseconds >=
             (_player.duration!.inMilliseconds - playerDurationOffset)) {
           await _triggerNext();
         }
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Seamless transitions (added): preload the next song, optional crossfade.
+
+  /// Seconds of crossfade between songs; 0 = off (Settings > Crossfade).
+  int get _crossfadeSeconds =>
+      GetPlatform.isAndroid ? (Hive.box('AppPrefs').get('crossfadeSeconds') ?? 0) : 0;
+
+  String? _preloadedFor; // song during which the next song was preloaded
+  String? _crossfadeFor; // song during which a crossfade was started
+  AudioPlayer? _fadePlayer; // plays the next song's start during a crossfade
+  String? _fadeSongId;
+  double _fadeTargetVolume = 1.0;
+  double _volumeBeforeFade = 1.0;
+  Timer? _fadeTimer;
+
+  String get _currentSongKey => '${mediaItem.value?.id}:$currentIndex';
+
+  void _checkPreloadAndCrossfade(Duration remaining) {
+    if (remaining <= Duration.zero || isSongLoading) return;
+    final key = _currentSongKey;
+    if (remaining <= const Duration(seconds: 40) && _preloadedFor != key) {
+      _preloadedFor = key;
+      _preloadNextSong();
+    }
+    final fade = _crossfadeSeconds;
+    if (fade > 0 &&
+        !loopModeEnabled &&
+        remaining <= Duration(seconds: fade) &&
+        _crossfadeFor != key) {
+      _crossfadeFor = key;
+      _startCrossfade(remaining);
+    }
+  }
+
+  /// Index of the song that will play after the current one, without
+  /// changing shuffle state. null if there is none.
+  int? _peekNextSongIndex() {
+    final q = queue.value;
+    if (q.isEmpty || currentIndex == null) return null;
+    if (shuffleModeEnabled) {
+      if (currentShuffleIndex + 1 >= shuffledQueue.length) return null;
+      final i = q.indexWhere(
+          (item) => item.id == shuffledQueue[currentShuffleIndex + 1]);
+      return i == -1 ? null : i;
+    }
+    if (q.length > currentIndex + 1) return currentIndex + 1;
+    if (queueLoopModeEnabled && q.length > 1) return 0;
+    return null;
+  }
+
+  /// Looks up the next song's audio link ahead of time (it gets cached), so
+  /// the switch to it doesn't wait 1-2 seconds for YouTube.
+  Future<void> _preloadNextSong() async {
+    try {
+      final index = _peekNextSongIndex();
+      if (index == null || index == currentIndex) return;
+      printINFO("Preloading next song ${queue.value[index].id}");
+      await checkNGetUrl(queue.value[index].id);
+    } catch (e) {
+      printERROR("Preloading next song failed: $e");
+    }
+  }
+
+  /// Starts the next song quietly on a second player and fades it in while
+  /// the current song fades out. When the current song ends, the main player
+  /// takes over the next song at the same position (see 'playByIndex').
+  Future<void> _startCrossfade(Duration remaining) async {
+    try {
+      final index = _peekNextSongIndex();
+      if (index == null || index == currentIndex) return;
+      final next = queue.value[index];
+      final info = await checkNGetUrl(next.id);
+      if (!info.playable || info.audio == null) return;
+      if (_currentSongKey != _crossfadeFor) return; // song changed meanwhile
+
+      await _cancelCrossfade(restoreVolume: false);
+      final fp = AudioPlayer();
+      final url = info.audio!.url;
+      await fp.setAudioSource(AudioSource.uri(Uri.parse(url)));
+      await fp.setVolume(0);
+      _volumeBeforeFade = _player.volume;
+      _fadeTargetVolume = loudnessNormalizationEnabled
+          ? pow(10.0, (-5 - info.audio!.loudnessDb) / 20.0)
+              .toDouble()
+              .clamp(0.0, 1.0)
+          : _volumeBeforeFade;
+      _fadePlayer = fp;
+      _fadeSongId = next.id;
+      fp.play();
+
+      // Fade over the time actually left (it may be less than the setting).
+      final totalMs = max(remaining.inMilliseconds, 500);
+      final startedAt = DateTime.now();
+      _fadeTimer = Timer.periodic(const Duration(milliseconds: 100), (t) {
+        final f = (DateTime.now().difference(startedAt).inMilliseconds /
+                totalMs)
+            .clamp(0.0, 1.0);
+        fp.setVolume(_fadeTargetVolume * f);
+        _player.setVolume(_volumeBeforeFade * (1 - f));
+        if (f >= 1.0) t.cancel();
+      });
+      printINFO("Crossfade started into ${next.id}");
+    } catch (e) {
+      printERROR("Crossfade failed: $e");
+      await _cancelCrossfade(restoreVolume: true);
+    }
+  }
+
+  /// Stops the fade-in player. With [restoreVolume] the main player's volume
+  /// goes back to what it was before the fade (used when the user skips).
+  Future<void> _cancelCrossfade({required bool restoreVolume}) async {
+    _fadeTimer?.cancel();
+    _fadeTimer = null;
+    final fp = _fadePlayer;
+    _fadePlayer = null;
+    _fadeSongId = null;
+    if (restoreVolume && fp != null) await _player.setVolume(_volumeBeforeFade);
+    if (fp != null) {
+      try {
+        await fp.stop();
+        await fp.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Main player takes over from the fade-in player without a break: it
+  /// buffers the next song at the fade player's position while that keeps
+  /// playing, then the two swap (no echo from both playing at once).
+  Future<void> _playWithHandoff() async {
+    final fp = _fadePlayer!;
+    _fadeTimer?.cancel();
+    fp.setVolume(_fadeTargetVolume);
+    await _player.setVolume(_fadeTargetVolume);
+    try {
+      await _player.seek(fp.position + const Duration(milliseconds: 300));
+      await _player.processingStateStream
+          .firstWhere((s) => s == ProcessingState.ready)
+          .timeout(const Duration(seconds: 5));
+      // Already buffered, so this seek is near-instant.
+      await _player.seek(fp.position);
+    } catch (e) {
+      printERROR("Crossfade handoff: $e");
+    }
+    final playing = _player.play();
+    await _cancelCrossfade(restoreVolume: false);
+    await playing;
   }
 
   Future<void> _triggerNext() async {
@@ -345,7 +495,10 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
   }
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() async {
+    if (_fadePlayer != null) await _cancelCrossfade(restoreVolume: true);
+    await _player.pause();
+  }
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
@@ -455,6 +608,10 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
         currentIndex = songIndex;
         final isNewUrlReq = extras['newUrl'] ?? false;
         final currentSong = queue.value[currentIndex];
+        // A crossfade into a different song (user skipped) is abandoned.
+        if (_fadePlayer != null && _fadeSongId != currentSong.id) {
+          await _cancelCrossfade(restoreVolume: true);
+        }
         final futureStreamInfo =
             checkNGetUrl(currentSong.id, generateNewUrl: isNewUrlReq);
         final bool restoreSession = extras['restoreSession'] ?? false;
@@ -504,6 +661,8 @@ class MyAudioHandler extends BaseAudioHandler with GetxServiceMixin {
               ),
             );
           }
+        } else if (_fadePlayer != null && _fadeSongId == currentSong.id) {
+          await _playWithHandoff();
         } else {
           await _player.play();
         }

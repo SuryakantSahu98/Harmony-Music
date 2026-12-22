@@ -395,6 +395,27 @@ class SettingsScreen extends StatelessWidget {
                                   settingsController.skipSilenceEnabled.value,
                               onChanged: settingsController.toggleSkipSilence),
                         )),
+                  if (!isDesktop)
+                    ListTile(
+                        contentPadding:
+                            const EdgeInsets.only(left: 5, right: 10),
+                        title: const Text("Crossfade"),
+                        subtitle: Text(
+                            "Next song fades in while the current one fades out",
+                            style: Theme.of(context).textTheme.bodyMedium),
+                        trailing: Obx(
+                          () => DropdownButton<int>(
+                            value: settingsController.crossfadeSeconds.value,
+                            underline: const SizedBox.shrink(),
+                            items: const [0, 3, 6, 9, 12]
+                                .map((s) => DropdownMenuItem(
+                                    value: s,
+                                    child: Text(s == 0 ? "Off" : "$s s")))
+                                .toList(),
+                            onChanged: (v) =>
+                                settingsController.setCrossfadeSeconds(v ?? 0),
+                          ),
+                        )),
                   if (isDesktop)
                     ListTile(
                         contentPadding:
