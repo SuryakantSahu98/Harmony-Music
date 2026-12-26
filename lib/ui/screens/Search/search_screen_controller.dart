@@ -4,6 +4,7 @@ import 'package:hive/hive.dart';
 
 import '/utils/app_link_controller.dart' show ProcessLink;
 import '/services/music_service.dart';
+import '/utils/helper.dart';
 
 class SearchScreenController extends GetxController with ProcessLink {
   final textInputController = TextEditingController();
@@ -33,14 +34,34 @@ class SearchScreenController extends GetxController with ProcessLink {
     historyQuerylist.value = queryBox.values.toList().reversed.toList();
   }
 
+  /// Number of the latest keystroke; answers to older keystrokes are dropped
+  /// so a slow reply for "ar" can't replace the suggestions for "arijit".
+  int _suggestionRequestNo = 0;
+
   Future<void> onChanged(String text) async {
     if(text.contains("https://")){
       urlPasted.value = true; 
       return;
     }
     urlPasted.value = false;
-    suggestionList.value = await musicServices.getSearchSuggestion(text);
+    final requestNo = ++_suggestionRequestNo;
+    if (text.trim().isEmpty) {
+      suggestionList.clear();
+      return;
+    }
+    // Wait for a short pause in typing instead of asking on every letter.
+    await Future.delayed(const Duration(milliseconds: 250));
+    if (requestNo != _suggestionRequestNo) return;
+    try {
+      final suggestions = await musicServices.getSearchSuggestion(text.trim());
+      if (requestNo != _suggestionRequestNo) return;
+      suggestionList.value = suggestions;
+    } catch (e) {
+      // A failed request used to be silently lost; keep what we have.
+      printERROR("Search suggestions failed: $e");
+    }
   }
+
 
   Future<void> suggestionInput(String txt) async {
     textInputController.text = txt;

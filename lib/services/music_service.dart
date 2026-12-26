@@ -527,7 +527,7 @@ class MusicServices extends getx.GetxService {
             'navigationEndpoint',
             'searchEndpoint',
             'query'
-          ])).toString();
+          ]))?.toString();
         })
         .whereType<String>()
         .toList();
